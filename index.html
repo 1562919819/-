@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>娱乐活动抽奖系统</title>
+  <script src="https://code.bdstatic.com/npm/tailwindcss-cdn@3.4.10/tailwindcss.js"></script>
+  <link rel="stylesheet" href="https://code.bdstatic.com/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css">
+  <script src="https://code.bdstatic.com/npm/echarts@5.6.0/dist/echarts.min.js"></script>
+  <style>
+    .fade-in { animation: fadeIn 0.3s ease-in-out; }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    .card-hover:hover { transform: translateY(-5px); box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1); }
+    /* 让转盘旋转平滑并遮挡其他溢出元素 */
+    #wheelWrapper { display:inline-block; overflow:hidden; border-radius:12px; }
+    #wheelChart { width: 100%; height: 100%; will-change: transform; transform-origin: 50% 50%; }
+    /* 结果显现动画 */
+    .show { display:block; animation: fadeIn 0.4s ease-in-out; }
+  </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+  <div class="container mx-auto px-4 py-8">
+    <header class="mb-8 text-center">
+      <h1 class="text-3xl font-bold text-indigo-600 mb-2">娱乐活动抽奖系统</h1>
+      <p class="text-gray-600">公平、透明、有趣的抽奖体验</p>
+    </header>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- 左侧：奖品管理 -->
+      <div class="bg-white rounded-lg shadow-md p-6 fade-in">
+        <h2 class="text-xl font-semibold mb-4 text-gray-800">活动管理</h2>
+        <div class="space-y-4">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">活动名称</label>
+            <input type="text" id="prizeName" class="w-full px-3 py-2 border border-gray-300 rounded-md" placeholder="例如：一等奖">
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">中奖概率(%)</label>
+            <input type="number" id="prizeProbability" class="w-full px-3 py-2 border border-gray-300 rounded-md" min="0" max="100" placeholder="填写权重数值（可非百分比）">
+            <p class="text-xs text-gray-400 mt-1">注意：系统会按权重比例抽取，权重可视为任意正数（不必严格相加到100）。</p>
+          </div>
+          <button id="addPrizeBtn" class="w-full bg-indigo-600 text-white py-2 px-4 rounded-md hover:bg-indigo-700 transition">
+            <i class="fas fa-plus mr-2"></i>添加活动
+          </button>
+        </div>
+      </div>
+
+      <!-- 中间：奖品列表 -->
+      <div class="bg-white rounded-lg shadow-md p-6 fade-in">
+        <h2 class="text-xl font-semibold mb-4 text-gray-800">活动列表</h2>
+        <div id="prizeList" class="space-y-3"></div>
+      </div>
+
+      <!-- 右侧：抽奖区域 -->
+      <div class="bg-white rounded-lg shadow-md p-6 fade-in">
+        <h2 class="text-xl font-semibold mb-4 text-gray-800">抽奖</h2>
+        <div class="text-center">
+          <div id="wheelWrapper" class="h-64 mb-6 mx-auto" style="width:260px;">
+            <div id="wheelChart" class="h-64"></div>
+          </div>
+          <button id="drawBtn" class="bg-indigo-600 text-white py-3 px-8 rounded-full text-lg hover:bg-indigo-700 transition">
+            <i class="fas fa-gift mr-2"></i>开始抽奖
+          </button>
+          <div id="result" class="mt-6 p-4 bg-indigo-50 rounded-lg hidden">
+            <h3 class="font-semibold text-indigo-800">恭喜您获得：</h3>
+            <p id="prizeResult" class="text-2xl font-bold text-indigo-600 mt-2"></p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  // 初始化 ECharts
+  const chartDom = document.getElementById('wheelChart');
+  const myChart = echarts.init(chartDom, null, {renderer: 'canvas', useDirtyRect: false});
+  let prizes = JSON.parse(localStorage.getItem('prizes')) || [];
+
+  function savePrizes() {
+    localStorage.setItem('prizes', JSON.stringify(prizes));
+  }
+
+  // 渲染奖品列表
+  function renderPrizeList() {
+    const prizeList = document.getElementById('prizeList');
+    prizeList.innerHTML = '';
+
+    if (prizes.length === 0) {
+      prizeList.innerHTML = '<p class="text-gray-500 text-center py-4">暂无活动，请添加</p>';
+      myChart.clear();
+      return;
+    }
+
+    prizes.forEach((prize, index) => {
+      const prizeItem = document.createElement('div');
+      prizeItem.className = 'flex justify-between items-center p-3 border border-gray-200 rounded-md card-hover transition';
+      prizeItem.innerHTML = `
+        <div>
+          <span class="font-medium">${escapeHtml(prize.name)}</span>
+          <span class="text-sm text-gray-500 ml-2">${prize.probability}</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="editPrize(${index})" class="text-indigo-600 hover:text-indigo-800" title="编辑"><i class="fas fa-edit"></i></button>
+          <button onclick="deletePrize(${index})" class="text-red-500 hover:text-red-700" title="删除"><i class="fas fa-trash"></i></button>
+        </div>
+      `;
+      prizeList.appendChild(prizeItem);
+    });
+
+    updateWheelChart();
+  }
+
+  // HTML 转义，防止注入
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, function (s) {
+      return ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+      })[s];
+    });
+  }
+
+  // 编辑（简单方式：把数据放回左侧输入框修改）
+  function editPrize(index) {
+    const p = prizes[index];
+    document.getElementById('prizeName').value = p.name;
+    document.getElementById('prizeProbability').value = p.probability;
+    // 删除旧项，用户编辑后再添加
+    deletePrize(index);
+  }
+
+  // 删除奖品
+  function deletePrize(index) {
+    if (index < 0 || index >= prizes.length) return;
+    prizes.splice(index, 1);
+    savePrizes();
+    renderPrizeList();
+  }
+
+  // 更新转盘图表
+  function updateWheelChart() {
+    if (prizes.length === 0) {
+      myChart.clear();
+      return;
+    }
+
+    const data = prizes.map(p => ({ value: Number(p.probability) || 0, name: p.name }));
+    // 若所有权重为0，则平分
+    const total = data.reduce((s, d) => s + d.value, 0);
+    if (total === 0) {
+      const equal = 1 / data.length;
+      data.forEach(d => d.value = equal);
+    }
+
+    const option = {
+      tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
+      series: [{
+        name: '中奖概率',
+        type: 'pie',
+        radius: ['40%', '90%'],
+        center: ['50%', '50%'],
+        avoidLabelOverlap: false,
+        startAngle: 90,
+        label: {
+          show: true,
+          formatter: '{b}\n{d}%',
+          color: '#222',
+          fontSize: 12
+        },
+        emphasis: {
+          itemStyle: {
+            shadowBlur: 15,
+            shadowOffsetX: 0,
+            shadowColor: 'rgba(0, 0, 0, 0.35)'
+          }
+        },
+        data: data
+      }]
+    };
+
+    myChart.setOption(option, { notMerge: false });
+  }
+
+  // 添加活动
+  document.getElementById('addPrizeBtn').addEventListener('click', () => {
+    const name = document.getElementById('prizeName').value.trim();
+    const probRaw = document.getElementById('prizeProbability').value.trim();
+    const prob = Number(probRaw);
+
+    if (!name) {
+      alert('请填写活动名称。');
+      return;
+    }
+    if (isNaN(prob) || prob < 0) {
+      alert('请填写合法的权重（非负数）。');
+      return;
+    }
+
+    prizes.push({ name, probability: prob });
+    savePrizes();
+    renderPrizeList();
+
+    document.getElementById('prizeName').value = '';
+    document.getElementById('prizeProbability').value = '';
+  });
+
+  // 抽奖逻辑（按权重）
+  function weightedPickIndex(items) {
+    const weights = items.map(p => Number(p.probability) || 0);
+    let total = weights.reduce((a, b) => a + b, 0);
+    if (total <= 0) {
+      // 平均概率
+      return Math.floor(Math.random() * items.length);
+    }
+    const r = Math.random() * total;
+    let cum = 0;
+    for (let i = 0; i < weights.length; i++) {
+      cum += weights[i];
+      if (r <= cum) return i;
+    }
+    return items.length - 1;
+  }
+
+  // 旋转动画 + 结果展示
+  document.getElementById('drawBtn').addEventListener('click', () => {
+    if (prizes.length === 0) {
+      alert('请先添加至少一个活动。');
+      return;
+    }
+
+    // 禁用按钮，避免重复点击
+    const drawBtn = document.getElementById('drawBtn');
+    drawBtn.disabled = true;
+
+    // 选择目标索引（按权重）
+    const pickedIndex = weightedPickIndex(prizes);
+
+    // 计算每个扇区角度（度数），以当前图表的数据为准（处理归一化）
+    const weights = prizes.map(p => Number(p.probability) || 0);
+    let total = weights.reduce((a, b) => a + b, 0);
+    if (total <= 0) {
+      // 平均分
+      total = prizes.length;
+      for (let i = 0; i < weights.length; i++) weights[i] = 1;
+    }
+
+    // 扇区的起始角（从 top = 90deg 开始，顺时针）
+    let cum = 0;
+    let sectorStart = 0, sectorAngle = 0;
+    for (let i = 0; i < weights.length; i++) {
+      const angle = weights[i] / total * 360;
+      if (i === pickedIndex) {
+        sectorStart = cum;
+        sectorAngle = angle;
+        break;
+      }
+      cum += angle;
+    }
+    const sectorMid = sectorStart + sectorAngle / 2; // 相对于起点（90deg）
+
+    // 计算旋转目标角度：多转若干圈后停在目标扇区的中线方向（把图顺时针转动）
+    const rotations = 6 + Math.floor(Math.random() * 3); // 6-8圈随机
+    // 由于视觉上我们从顶部(90deg)开始，想让中线朝上，最终旋转角度 = rotations*360 + (360 - sectorMid) （因为 sectorMid 表示从起点顺时针偏移）
+    const finalDeg = rotations * 360 + (360 - sectorMid);
+
+    // 使用 Web Animations API 对外层 wrapper 做动画（更平滑，不改 echarts 内部）
+    const wrapper = document.getElementById('wheelWrapper');
+
+    // 清掉之前的高亮
+    myChart.dispatchAction({ type: 'downplay', seriesIndex: 0 });
+
+    const duration = 3800 + Math.floor(Math.random() * 800); // 约 3.8-4.6s
+    wrapper.animate([
+      { transform: 'rotate(0deg)' },
+      { transform: `rotate(${finalDeg}deg)` }
+    ], { duration, easing: 'cubic-bezier(.17,.67,.83,.67)' }).onfinish = () => {
+      // 高亮被选中的数据项
+      myChart.dispatchAction({ type: 'highlight', seriesIndex: 0, dataIndex: pickedIndex });
+      // 显示结果
+      const result = document.getElementById('result');
+      const prizeResult = document.getElementById('prizeResult');
+      prizeResult.textContent = prizes[pickedIndex].name;
+      result.classList.remove('hidden');
+      result.classList.add('show');
+
+      // 允许再次抽奖（短延迟以避免立即重复）
+      setTimeout(() => {
+        drawBtn.disabled = false;
+      }, 600);
+    };
+  });
+
+  // 初始化渲染
+  renderPrizeList();
+
+  // 响应窗口大小调整
+  window.addEventListener('resize', () => { myChart.resize(); });
+
+  // 如果页面刚加载而存在数据，则确保初始高亮为空
+  myChart.on('finished', () => { myChart.dispatchAction({ type: 'downplay', seriesIndex: 0 }); });
+
+</script>
+</body>
+</html>
